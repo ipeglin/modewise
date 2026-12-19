@@ -327,31 +327,42 @@ fn splitting_a_group_without_residuals_does_not_change_v() {
     // Rows 0-5 share one design row and are fitted exactly; as one or two variance groups they
     // fix the same mean.
     let (n, fixed) = (16, 6);
-    let wave = |i: usize, k: f64| if i < fixed { 0.3 } else { (i as f64 * k).sin() };
-    let design = Array2::from_shape_fn((n, 4), |(i, c)| match c {
-        0 => 1.0,
-        c => wave(i, [0.0, 1.3, 0.7, 2.9][c]),
-    });
-    // Noise in the other rows that the design cannot explain.
-    let rest = design.slice(s![fixed.., ..]);
-    let noise = Array2::from_shape_fn((n - fixed, 1), |(i, _)| (i as f64 * 1.9).cos());
-    let with_noise = concatenate![Axis(1), rest, noise.mapv(|v| v * v)];
-    let left = Glm::new(with_noise, array![[0.0, 0.0, 0.0, 0.0, 1.0]])
-        .unwrap()
-        .nuisance_residuals(noise.view());
-    let mut y = design.dot(&array![[2.0], [-1.0], [0.5], [0.4]]);
-    y.slice_mut(s![fixed.., ..]).scaled_add(1.0, &left);
+    for level in [0.3, -0.45, 0.71, 1.9] {
+        let wave = |i: usize, k: f64| {
+            if i < fixed {
+                level
+            } else {
+                (i as f64 * k).sin()
+            }
+        };
+        let design = Array2::from_shape_fn((n, 4), |(i, c)| match c {
+            0 => 1.0,
+            c => wave(i, [0.0, 1.3, 0.7, 2.9][c]),
+        });
+        // Noise in the other rows that the design cannot explain.
+        let rest = design.slice(s![fixed.., ..]);
+        let noise = Array2::from_shape_fn((n - fixed, 1), |(i, _)| (i as f64 * 1.9).cos());
+        let with_noise = concatenate![Axis(1), rest, noise.mapv(|v| v * v)];
+        let left = Glm::new(with_noise, array![[0.0, 0.0, 0.0, 0.0, 1.0]])
+            .unwrap()
+            .nuisance_residuals(noise.view());
+        let mut y = design.dot(&array![[2.0], [-1.0], [0.5], [0.4]]);
+        y.slice_mut(s![fixed.., ..]).scaled_add(1.0, &left);
 
-    let v = |group: &dyn Fn(usize) -> usize| {
-        Glm::new(design.clone(), array![[0.0, 0.0, 0.0, 1.0]])
-            .unwrap()
-            .with_variance_groups((0..n).map(group).collect())
-            .unwrap()
-            .statistic(y.view())[0]
-    };
-    let one = v(&|i| usize::from(i >= fixed));
-    let two = v(&|i| if i < fixed { i % 2 } else { 2 });
-    assert!((one - two).abs() < 1e-9 * one.abs(), "{one} vs {two}");
+        let v = |group: &dyn Fn(usize) -> usize| {
+            Glm::new(design.clone(), array![[0.0, 0.0, 0.0, 1.0]])
+                .unwrap()
+                .with_variance_groups((0..n).map(group).collect())
+                .unwrap()
+                .statistic(y.view())[0]
+        };
+        let one = v(&|i| usize::from(i >= fixed));
+        let two = v(&|i| if i < fixed { usize::from(i < 2) } else { 2 });
+        assert!(
+            (one - two).abs() < 1e-12 * one.abs(),
+            "{level}: {one} vs {two}"
+        );
+    }
 }
 
 #[test]
