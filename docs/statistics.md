@@ -42,7 +42,8 @@ print(report.statistic, report.rank, report.df[0])  # F 2 15.0
 
 `report.statistic` names the statistic in `report.t`: t, F, or, with variance groups, v and G.
 F has no direction, so it needs `tail="both"`. `exchange="signflip"` flips signs instead of
-permuting, for one-sample designs such as within-subject differences.
+permuting, for one-sample designs such as within-subject differences. A design whose tested effect
+no allowed permutation can change, such as a one-sample mean, is refused.
 
 The nuisance space under the null is every combination Mb with Cb = 0, so the Freedman–Lane
 residuals do not depend on how the design is parametrised.
@@ -58,7 +59,14 @@ several runs of one subject. Rows are then exchanged only within their block, or
   design, permuting two conditions within each subject gives exactly the paired sign-flip test.
 - **Whole blocks:** for an effect that is constant within each block, such as a patient group
   with two runs per subject. Blocks move together and keep their order inside, so they must be the
-  same size. With `exchange="signflip"`, each block's signs flip together, and sizes may differ.
+  same size, and their rows must come in the same order in the table (for example, run 1 before
+  run 2 for every subject).
+
+With `exchange="signflip"`, blocks need `whole_blocks=True`: each block's signs flip together, and
+sizes may differ.
+
+With whole blocks, all rows of a subject must be in one block. Within blocks, a subject can have
+several rows only in a block of its own.
 
 Without `blocks`, `test_glm` needs one row per subject, like the other designs. Parametric
 p-values still treat rows as independent, so with blocks only the permutation p-values account
@@ -78,7 +86,14 @@ over the group's variance (Horn et al., 1975). Λ = 1 + 2(s − 1)/(s(s + 2)) ·
 r_g, where w_g is group g's total weight and r_g its residual degrees of freedom (Welch, 1951).
 For one row, v = sign(cβ)·√G is the Aspin–Welch v. With no covariates, v is Welch's t and G is
 Welch's ANOVA F. Parametric p-values use F(s, ν) with ν = s(s + 2) / (3 Σ_g (1 − w_g/Σw)² / r_g),
-which for one row is the Welch–Satterthwaite degrees of freedom (Welch, 1947).
+which for one row and two groups is the Welch–Satterthwaite degrees of freedom (Welch, 1947). With
+more groups, ν counts every group, also those the contrast leaves out, so it can be smaller than
+for a test of two groups alone.
+
+A group whose values do not vary has weight without bound, and the statistic takes its limit: two
+groups then give Welch's t with one variance equal to zero. The weighted fit is computed with
+sorted Householder reflections, which stay accurate when group variances differ by many orders of
+magnitude (Cox & Higham, 1998).
 
 Permutation under unequal variances is not exact, but v and G keep the permutation p-values
 close to nominal where t and F do not (Winkler et al., 2014).
@@ -112,13 +127,17 @@ close to nominal where t and F do not (Winkler et al., 2014).
 
 **Ties.** A rearranged statistic within a relative 10⁻¹² of the observed one counts as at least as large. Rearrangements that are equal in exact arithmetic (flipping every sign in a two-sided test gives exactly −t) must not be split by rounding, which differs between builds.
 
+**Features without variation.** A feature that the nuisance regressors explain completely, such as a constant channel, has nothing to test: its statistic and p-values are NaN. A feature that the whole design fits exactly, such as two groups with one value each, gets a very large finite statistic, because residuals are never taken as smaller than rounding can resolve.
+
+**Units of regressors.** Regressors are orthogonalised first, so units and offsets (brain volume in mm³, time stamps) do not change the result.
+
 **Reproducibility.** The same `seed` gives the same p-values on any machine and any number of threads, because each rearrangement draws from its own random stream (ChaCha8).
 
 **Equal variances.** The GLM assumes equal residual variance across groups. With unequal group sizes and variances, permutation p-values for group differences can be inexact. Use `welch=True` or `variance_groups=` ([unequal variances](#unequal-variances)).
 
 **Other packages.** FSL PALM (Winkler et al., 2014) gives the same t, F, v and G and the same degrees of freedom for F and G. It differs in three details:
 
-- **v degrees of freedom:** PALM gives v one third of the Welch–Satterthwaite value that scipy, statsmodels' Welch ANOVA and PALM's own G with one row use. modewise follows Welch, so its parametric p for v differs from PALM's. Permutation p-values are not affected.
+- **v degrees of freedom:** PALM gives v one third of the value that scipy, statsmodels' Welch ANOVA and PALM's own G with one row use. modewise follows Welch, so its parametric p for v differs from PALM's. Permutation p-values are not affected.
 - **Ties:** PALM counts the mirrored rearrangement, which reaches the observed |t| exactly in exact arithmetic, as smaller when rounding makes it so. modewise counts it as a tie.
 - **Which permutations:** PALM enumerates only permutations that change the tested regressors. modewise permutes all rows. The two give the same p-values when the nuisance is only an intercept (or block means), and different but equally valid null distributions with other nuisance regressors.
 
@@ -129,6 +148,7 @@ close to nominal where t and F do not (Winkler et al., 2014).
 - Anderson, M. J., & Robinson, J. (2001). Permutation tests for linear models. *Australian & New Zealand Journal of Statistics*, 43(1), 75–88. https://doi.org/10.1111/1467-842X.00156
 - Benjamini, Y., & Hochberg, Y. (1995). Controlling the false discovery rate: A practical and powerful approach to multiple testing. *Journal of the Royal Statistical Society B*, 57(1), 289–300.
 - Benjamini, Y., & Yekutieli, D. (2001). The control of the false discovery rate in multiple testing under dependency. *Annals of Statistics*, 29(4), 1165–1188. https://doi.org/10.1214/aos/1013699998
+- Cox, A. J., & Higham, N. J. (1998). Stability of Householder QR factorization for weighted least squares problems. In *Numerical Analysis 1997* (pp. 57–73). Addison Wesley Longman.
 - Delacre, M., Lakens, D., & Leys, C. (2017). Why psychologists should by default use Welch's t-test instead of Student's t-test. *International Review of Social Psychology*, 30(1), 92–101. https://doi.org/10.5334/irsp.82
 - Freedman, D., & Lane, D. (1983). A nonstochastic interpretation of reported significance levels. *Journal of Business & Economic Statistics*, 1(4), 292–298.
 - Horn, S. D., Horn, R. A., & Duncan, D. B. (1975). Estimating heteroscedastic variances in linear models. *Journal of the American Statistical Association*, 70(350), 380–385. https://doi.org/10.1080/01621459.1975.10479877

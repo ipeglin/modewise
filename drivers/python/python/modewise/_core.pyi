@@ -697,7 +697,8 @@ def test_glm(
 
     blocks and variance_groups name metadata columns, or "subject". Rows are rearranged within
     blocks, or blocks as wholes with whole_blocks=True (Winkler et al. 2015); without blocks,
-    one row per subject is required. variance_groups gives v or G. Every rearrangement is
+    one row per subject is required. Sign flips take whole blocks only. Rows of whole blocks are
+    matched by their order in the table. variance_groups gives v or G. Every rearrangement is
     enumerated (exact p) when they fit in n_permutations.
     """
 

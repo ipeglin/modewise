@@ -2,13 +2,15 @@
 //! exchangeability blocks (Winkler et al. 2015).
 
 use modewise_method::MethodError;
+use ndarray::ArrayView2;
 use rand::Rng;
 use rand::seq::SliceRandom;
 
 use crate::permutation::Exchange;
 
 /// Exchangeability blocks: each observation's block label. Observations are exchanged only
-/// within their block, or, with `whole`, blocks are exchanged (or sign-flipped) as units.
+/// within their block, or, with `whole`, blocks are exchanged (or sign-flipped) as units, their
+/// rows matched by position. Sign flips need `whole`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Blocks {
     pub block: Vec<usize>,
@@ -50,6 +52,12 @@ impl Rearrangements {
                 }
                 let members: Vec<Vec<usize>> = members.into_iter().map(|(_, m)| m).collect();
                 if !b.whole {
+                    if exchange == Exchange::SignFlip {
+                        return Err(MethodError::invalid(
+                            "blocks",
+                            "sign flips need whole blocks; flipping rows one by one ignores their dependence",
+                        ));
+                    }
                     members.into_iter().map(rows).collect()
                 } else {
                     if exchange == Exchange::Permute
@@ -65,6 +73,20 @@ impl Rearrangements {
             }
         };
         Ok(Self { exchange, n, sets })
+    }
+
+    /// Whether every permutation gives back the same `tested` columns, so that the tested effect
+    /// cannot change.
+    pub fn leave_unchanged(&self, tested: ArrayView2<f64>) -> bool {
+        let same = |i: usize, j: usize| {
+            let pairs = tested.row(i).into_iter().zip(tested.row(j));
+            pairs.into_iter().all(|(a, b)| (a - b).abs() <= 1e-10)
+        };
+        self.exchange == Exchange::Permute
+            && self.sets.iter().all(|set| {
+                set.iter()
+                    .all(|unit| unit.iter().zip(&set[0]).all(|(&i, &j)| same(i, j)))
+            })
     }
 
     /// Distinct rearrangements, the identity included; `None` if too many to count.

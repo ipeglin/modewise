@@ -1,6 +1,6 @@
 use modewise_cohort::{Design, Report, Settings, test};
 use modewise_stats::{Exchange, Fdr, Tail};
-use ndarray::{Array2, Ix2};
+use ndarray::{Array2, Axis, Ix2};
 use numpy::{IntoPyArray, PyArray1};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -312,17 +312,16 @@ pub fn test_glm(
     let design = design.as_array().to_owned();
     let contrast = contrast.as_array();
     let contrast: Array2<f64> = match contrast.ndim() {
-        1 => contrast
-            .to_owned()
-            .into_shape_with_order((1, contrast.len())),
-        2 => contrast.to_owned().into_dimensionality::<Ix2>(),
+        1 => contrast.insert_axis(Axis(0)).into_dimensionality::<Ix2>(),
+        2 => contrast.into_dimensionality::<Ix2>(),
         n => {
             return Err(value_error(format!(
                 "contrast must be 1-D or 2-D, got {n}-D"
             )));
         }
     }
-    .map_err(|e| value_error(e.to_string()))?;
+    .map_err(|e| value_error(e.to_string()))?
+    .to_owned();
     let exchange = match exchange {
         "permute" => Exchange::Permute,
         "signflip" => Exchange::SignFlip,

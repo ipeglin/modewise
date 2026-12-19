@@ -1,20 +1,18 @@
 //! Least squares for many features sharing one design, tested by a contrast (Winkler et al. 2014).
 
 use modewise_method::MethodError;
-use ndarray::{Array1, Array2, ArrayView2, Axis};
+use ndarray::{Array1, Array2, ArrayView1, ArrayView2, Axis, concatenate, s};
 
 /// A design matrix (observations × regressors) and a contrast (rows × regressors). One row gives
 /// t, several give F. With variance groups, t becomes Aspin–Welch v and F becomes G.
+///
+/// Held as orthonormal columns, so results do not depend on the units or offsets of regressors.
 #[derive(Debug, Clone)]
 pub struct Glm {
+    /// Columns for the nuisance space {Mb : Cb = 0}, then one per contrast row for the tested
+    /// rest. For one row, the tested column's product with the data has the sign of the contrast.
     design: Array2<f64>,
-    contrast: Array2<f64>,
-    /// (MᵀM)⁻¹Mᵀ, so coefficients are one product per rearrangement.
-    pinv: Array2<f64>,
-    /// (C(MᵀM)⁻¹Cᵀ)⁻¹.
-    precision: Array2<f64>,
-    /// Projection onto the nuisance space {Mb : Cb = 0}; `None` if it is empty.
-    nuisance: Option<Array2<f64>>,
+    n_nuisance: usize,
     variance: Option<VarianceGroups>,
 }
 
@@ -26,8 +24,16 @@ struct VarianceGroups {
     trace: Vec<f64>,
     /// Size of each group.
     size: Vec<f64>,
-    /// MᵀM over each group's rows.
-    gram: Vec<Array2<f64>>,
+    /// Per group, few rows with the same cross products as its rows of [nuisance, tested].
+    rows: Vec<Array2<f64>>,
+}
+
+/// The fit of every feature.
+struct Fit {
+    /// Coefficients of the tested columns (contrast rows × features); 0 where only rounding.
+    effect: Array2<f64>,
+    /// Residual sums of squares (variance groups × features), at least the rounding floor.
+    rss: Array2<f64>,
 }
 
 impl Glm {
@@ -49,27 +55,27 @@ impl Glm {
                 format!("{n} observations cannot fit {p} regressors with error left over"),
             ));
         }
-        let inverse = invert(&design.t().dot(&design))
-            .ok_or_else(|| MethodError::invalid("design", "regressors are collinear"))?;
-        let null = null_space(&contrast)
+        let mut basis = Vec::with_capacity(p);
+        for column in design.columns() {
+            let next = independent(column.to_owned(), &basis)
+                .ok_or_else(|| MethodError::invalid("design", "regressors are collinear"))?;
+            basis.push(next);
+        }
+        let q = columns(&basis, n);
+        // M = QR, so Cb = (CR⁻¹)(Rb): the same contrast on the coefficients of Q.
+        let r = q.t().dot(&design);
+        let mut contrast = contrast;
+        for mut row in contrast.rows_mut() {
+            for j in 0..p {
+                let known: f64 = (0..j).map(|i| row[i] * r[[i, j]]).sum();
+                row[j] = (row[j] - known) / r[[j, j]];
+            }
+        }
+        let (rows, null) = row_and_null_space(&contrast)
             .ok_or_else(|| MethodError::invalid("contrast", "rows must be linearly independent"))?;
-        let precision = invert(&contrast.dot(&inverse).dot(&contrast.t()))
-            .ok_or_else(|| MethodError::invalid("contrast", "rows must be linearly independent"))?;
-        let nuisance = if null.ncols() == 0 {
-            None
-        } else {
-            let z = design.dot(&null);
-            let zz = invert(&z.t().dot(&z)).ok_or_else(|| {
-                MethodError::invalid("design", "nuisance regressors are collinear")
-            })?;
-            Some(z.dot(&zz).dot(&z.t()))
-        };
         Ok(Self {
-            pinv: inverse.dot(&design.t()),
-            precision,
-            design,
-            contrast,
-            nuisance,
+            design: q.dot(&concatenate![Axis(1), null, rows]),
+            n_nuisance: null.ncols(),
             variance: None,
         })
     }
@@ -84,36 +90,35 @@ impl Glm {
             )));
         }
         let count = group.iter().max().map_or(0, |g| g + 1);
-        let leverage = (&self.design * &self.pinv.t()).sum_axis(Axis(1));
-        let mut trace = vec![0.0; count];
-        let mut size = vec![0.0; count];
-        let mut gram = vec![Array2::zeros((self.design.ncols(), self.design.ncols())); count];
-        for (i, &g) in group.iter().enumerate() {
-            trace[g] += 1.0 - leverage[i];
-            size[g] += 1.0;
-            let row = self.design.row(i);
-            gram[g] += &(row.insert_axis(Axis(1)).dot(&row.insert_axis(Axis(0))));
-        }
         if count < 2 {
             return Err(MethodError::invalid(
                 "variance groups",
                 "need at least two; with one, use the GLM without them",
             ));
         }
-        if let Some(g) = (0..count).find(|&g| trace[g] <= 1e-9) {
-            return Err(MethodError::invalid(
-                "variance groups",
-                format!(
-                    "group {g} has no residual degrees of freedom (empty, or fitted exactly by the design)"
-                ),
-            ));
-        }
-        self.variance = Some(VarianceGroups {
+        let mut variance = VarianceGroups {
+            trace: Vec::with_capacity(count),
+            size: Vec::with_capacity(count),
+            rows: Vec::with_capacity(count),
             group,
-            trace,
-            size,
-            gram,
-        });
+        };
+        for g in 0..count {
+            let members: Vec<usize> = (0..n).filter(|&i| variance.group[i] == g).collect();
+            let part = self.design.select(Axis(0), &members);
+            let trace = members.len() as f64 - part.iter().map(|v| v * v).sum::<f64>();
+            if trace <= 1e-9 {
+                return Err(MethodError::invalid(
+                    "variance groups",
+                    format!(
+                        "group {g} has no residual degrees of freedom (empty, or fitted exactly by the design)"
+                    ),
+                ));
+            }
+            variance.trace.push(trace);
+            variance.size.push(members.len() as f64);
+            variance.rows.push(compressed(&part));
+        }
+        self.variance = Some(variance);
         Ok(self)
     }
 
@@ -123,7 +128,7 @@ impl Glm {
 
     /// Rows of the contrast: 1 for t or v, more for F or G.
     pub fn rank(&self) -> usize {
-        self.contrast.nrows()
+        self.design.ncols() - self.n_nuisance
     }
 
     /// "t", "F", "v" or "G".
@@ -136,59 +141,54 @@ impl Glm {
         }
     }
 
-    /// The statistic for each feature (column of `y`).
+    /// The statistic for each feature (column of `y`); NaN where the nuisance regressors explain
+    /// the feature completely, such as a constant channel.
     pub fn statistic(&self, y: ArrayView2<f64>) -> Array1<f64> {
-        let beta = self.pinv.dot(&y);
-        let residuals = &y - &self.design.dot(&beta);
-        let effect = self.contrast.dot(&beta);
-        match &self.variance {
-            None => {
-                let df = self.residual_df();
-                let rss = residuals.map_axis(Axis(0), |r| r.dot(&r));
-                Array1::from_shape_fn(y.ncols(), |f| {
-                    let e = effect.column(f);
-                    let variance = rss[f] / df;
-                    if self.rank() == 1 {
-                        e[0] / (variance / self.precision[[0, 0]]).sqrt()
-                    } else {
-                        e.dot(&self.precision.dot(&e)) / self.rank() as f64 / variance
-                    }
-                })
+        let floor = self.rounding(y);
+        let left = self.nuisance_residuals(y);
+        let mut statistic = self.statistic_above(left.view(), &floor);
+        for ((s, r), floor) in statistic.iter_mut().zip(left.columns()).zip(&floor) {
+            if r.dot(&r) <= *floor {
+                *s = f64::NAN;
             }
-            Some(vg) => Array1::from_shape_fn(y.ncols(), |f| {
-                let weights = vg.weights(residuals.column(f).iter().copied());
-                let mut weighted = Array2::zeros(vg.gram[0].raw_dim());
-                for (gram, w) in vg.gram.iter().zip(&weights) {
-                    weighted.scaled_add(*w, gram);
-                }
-                let Some(covariance) = invert(&weighted)
-                    .and_then(|c| invert(&self.contrast.dot(&c).dot(&self.contrast.t())))
-                else {
-                    return f64::NAN;
-                };
-                let e = effect.column(f);
-                let s = self.rank() as f64;
-                if self.rank() == 1 {
-                    e[0] * covariance[[0, 0]].sqrt()
-                } else {
-                    let spread = vg.spread(&weights);
-                    let lambda = 1.0 + 2.0 * (s - 1.0) / (s * (s + 2.0)) * spread;
-                    e.dot(&covariance.dot(&e)) / (s * lambda)
-                }
-            }),
         }
+        statistic
+    }
+
+    /// As `statistic`, with the rounding floor of the data that `y` was derived from, and 0 where
+    /// nothing is left to test.
+    pub(crate) fn statistic_above(&self, y: ArrayView2<f64>, floor: &Array1<f64>) -> Array1<f64> {
+        let s = self.rank() as f64;
+        let fit = self.fit(y, floor);
+        Array1::from_shape_fn(y.ncols(), |f| {
+            let effect = fit.effect.column(f);
+            let explained = match &self.variance {
+                None => effect.dot(&effect) * self.residual_df() / fit.rss[[0, f]],
+                Some(vg) => {
+                    let weights = vg.weights(fit.rss.column(f));
+                    let lambda = 1.0 + 2.0 * (s - 1.0) / (s * (s + 2.0)) * vg.spread(&weights);
+                    vg.weighted_effect(&weights, effect) / lambda
+                }
+            };
+            if self.rank() == 1 {
+                explained.sqrt().copysign(effect[0])
+            } else {
+                explained / s
+            }
+        })
     }
 
     /// Denominator degrees of freedom per feature: n − rank(M) without variance groups; with
-    /// them, Welch's approximation s(s + 2) / (3 Σ), which for one row is Welch–Satterthwaite.
+    /// them, Welch's approximation s(s + 2) / (3 Σ), which for one contrast row and two groups
+    /// is Welch–Satterthwaite.
     pub fn degrees_of_freedom(&self, y: ArrayView2<f64>) -> Array1<f64> {
         match &self.variance {
             None => Array1::from_elem(y.ncols(), self.residual_df()),
             Some(vg) => {
-                let residuals = &y - &self.design.dot(&self.pinv.dot(&y));
                 let s = self.rank() as f64;
-                residuals.map_axis(Axis(0), |r| {
-                    s * (s + 2.0) / (3.0 * vg.spread(&vg.weights(r.iter().copied())))
+                let fit = self.fit(self.nuisance_residuals(y).view(), &self.rounding(y));
+                fit.rss.map_axis(Axis(0), |rss| {
+                    s * (s + 2.0) / (3.0 * vg.spread(&vg.weights(rss)))
                 })
             }
         }
@@ -196,10 +196,45 @@ impl Glm {
 
     /// Residuals of each feature after the nuisance regressors (Freedman & Lane 1983).
     pub fn nuisance_residuals(&self, y: ArrayView2<f64>) -> Array2<f64> {
-        match &self.nuisance {
-            Some(h) => &y - &h.dot(&y),
-            None => y.to_owned(),
+        let nuisance = self.design.slice(s![.., ..self.n_nuisance]);
+        &y - &nuisance.dot(&nuisance.t().dot(&y))
+    }
+
+    /// Per feature, the sum of squares that rounding alone can leave in its residuals.
+    pub(crate) fn rounding(&self, y: ArrayView2<f64>) -> Array1<f64> {
+        let relative = 16.0 * f64::EPSILON * self.n_observations() as f64;
+        y.map_axis(Axis(0), |c| relative.powi(2) * c.dot(&c))
+    }
+
+    /// The tested part of the design, one row per observation.
+    pub(crate) fn tested(&self) -> ArrayView2<'_, f64> {
+        self.design.slice(s![.., self.n_nuisance..])
+    }
+
+    fn fit(&self, y: ArrayView2<f64>, floor: &Array1<f64>) -> Fit {
+        let coefficients = self.design.t().dot(&y);
+        let residuals = &y - &self.design.dot(&coefficients);
+        let mut effect = coefficients.slice_move(s![self.n_nuisance.., ..]);
+        for (mut e, floor) in effect.columns_mut().into_iter().zip(floor) {
+            if e.dot(&e) <= *floor {
+                e.fill(0.0);
+            }
         }
+        let groups = self.variance.as_ref().map_or(1, |vg| vg.trace.len());
+        let mut rss = Array2::<f64>::zeros((groups, y.ncols()));
+        for (i, row) in residuals.rows().into_iter().enumerate() {
+            let g = self.variance.as_ref().map_or(0, |vg| vg.group[i]);
+            rss.row_mut(g).zip_mut_with(&row, |sum, r| *sum += r * r);
+        }
+        for mut row in rss.rows_mut() {
+            // `max` would turn NaN into the floor.
+            row.zip_mut_with(floor, |sum, floor| {
+                if *sum < *floor {
+                    *sum = *floor;
+                }
+            });
+        }
+        Fit { effect, rss }
     }
 
     fn residual_df(&self) -> f64 {
@@ -210,12 +245,8 @@ impl Glm {
 impl VarianceGroups {
     /// Per group, its residual degrees of freedom over its residual sum of squares: one over
     /// its variance (Horn et al. 1975).
-    fn weights(&self, residuals: impl Iterator<Item = f64>) -> Vec<f64> {
-        let mut rss = vec![0.0; self.trace.len()];
-        for (r, &g) in residuals.zip(&self.group) {
-            rss[g] += r * r;
-        }
-        self.trace.iter().zip(&rss).map(|(t, r)| t / r).collect()
+    fn weights(&self, rss: ArrayView1<f64>) -> Vec<f64> {
+        self.trace.iter().zip(rss).map(|(t, r)| t / r).collect()
     }
 
     /// Σ over groups of (1 − share of the total weight)² / residual degrees of freedom.
@@ -225,75 +256,106 @@ impl VarianceGroups {
             .map(|g| (1.0 - weights[g] * self.size[g] / total).powi(2) / self.trace[g])
             .sum()
     }
-}
 
-/// Orthonormal basis (as columns) of the vectors b with Cb = 0; `None` when the rows of C are
-/// linearly dependent.
-fn null_space(contrast: &Array2<f64>) -> Option<Array2<f64>> {
-    let p = contrast.ncols();
-    let mut basis: Vec<Array1<f64>> = Vec::new();
-    let reduce = |v: Array1<f64>, basis: &mut Vec<Array1<f64>>| {
-        let scale = v.dot(&v).sqrt();
-        let mut v = v;
-        for _ in 0..2 {
-            for b in basis.iter() {
-                let along = v.dot(b);
-                v.scaled_add(-along, b);
+    /// eᵀ(C(MᵀWM)⁻¹Cᵀ)⁻¹e, computed as the weighted sum of squares of the tested effect that the
+    /// nuisance regressors cannot explain. Nothing is inverted, so weights may differ by any
+    /// factor, as when one group does not vary.
+    fn weighted_effect(&self, weights: &[f64], effect: ArrayView1<f64>) -> f64 {
+        let nuisance = self.rows[0].ncols() - effect.len();
+        let mut rows: Vec<Vec<f64>> = Vec::new();
+        for (part, w) in self.rows.iter().zip(weights) {
+            let scale = w.sqrt();
+            for row in part.rows() {
+                let (z, u) = row.split_at(Axis(0), nuisance);
+                let mut scaled: Vec<f64> = z.iter().map(|v| v * scale).collect();
+                scaled.push(u.dot(&effect) * scale);
+                rows.push(scaled);
             }
         }
-        let norm = v.dot(&v).sqrt();
-        (norm > 1e-10 * scale).then(|| v / norm)
-    };
+        unexplained(rows)
+    }
+}
+
+/// Sum of squares left of the last column after least squares on the others, by Householder
+/// reflections with sorted rows and column pivoting, which stay accurate for rows of very
+/// different size (Cox & Higham 1998).
+fn unexplained(mut a: Vec<Vec<f64>>) -> f64 {
+    let size = |row: &Vec<f64>| row.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    a.sort_by(|x, y| size(y).total_cmp(&size(x)));
+    let last = a[0].len() - 1;
+    let steps = last.min(a.len());
+    for k in 0..steps {
+        let norm2 = |a: &[Vec<f64>], j: usize| a[k..].iter().map(|r| r[j] * r[j]).sum::<f64>();
+        let pivot = (k..last)
+            .max_by(|&i, &j| norm2(&a, i).total_cmp(&norm2(&a, j)))
+            .unwrap_or(k);
+        for row in &mut a {
+            row.swap(k, pivot);
+        }
+        let norm = norm2(&a, k).sqrt();
+        if norm == 0.0 {
+            return a[k..].iter().map(|r| r[last] * r[last]).sum();
+        }
+        let mut v: Vec<f64> = a[k..].iter().map(|r| r[k]).collect();
+        v[0] += norm.copysign(v[0]);
+        let vv: f64 = v.iter().map(|x| x * x).sum();
+        for j in k + 1..=last {
+            let along: f64 = v.iter().zip(&a[k..]).map(|(x, r)| x * r[j]).sum();
+            for (x, row) in v.iter().zip(&mut a[k..]) {
+                row[j] -= 2.0 * along / vv * x;
+            }
+        }
+    }
+    a[steps..].iter().map(|r| r[last] * r[last]).sum()
+}
+
+/// As few rows as the rank of `part`, with the same cross products.
+fn compressed(part: &Array2<f64>) -> Array2<f64> {
+    let mut basis = Vec::new();
+    for column in part.columns() {
+        basis.extend(independent(column.to_owned(), &basis));
+    }
+    let rows = columns(&basis, part.nrows()).t().dot(part);
+    // Exact zeros where a direction is absent, so that no weight can magnify rounding.
+    rows.mapv(|v| if v.abs() < 1e-13 { 0.0 } else { v })
+}
+
+/// The unit vector along the part of `v` orthogonal to an orthonormal `basis` (Gram–Schmidt,
+/// twice); `None` if `v` is in its span.
+fn independent(mut v: Array1<f64>, basis: &[Array1<f64>]) -> Option<Array1<f64>> {
+    let scale = v.dot(&v).sqrt();
+    for _ in 0..2 {
+        for b in basis {
+            let along = v.dot(b);
+            v.scaled_add(-along, b);
+        }
+    }
+    let norm = v.dot(&v).sqrt();
+    (norm > 1e-10 * scale).then(|| v / norm)
+}
+
+fn columns(vectors: &[Array1<f64>], len: usize) -> Array2<f64> {
+    Array2::from_shape_fn((len, vectors.len()), |(i, c)| vectors[c][i])
+}
+
+/// Orthonormal bases (as columns) of the rows of C and of the vectors b with Cb = 0; `None` when
+/// the rows are linearly dependent.
+fn row_and_null_space(contrast: &Array2<f64>) -> Option<(Array2<f64>, Array2<f64>)> {
+    let p = contrast.ncols();
+    let mut basis: Vec<Array1<f64>> = Vec::new();
     for row in contrast.rows() {
-        let v = reduce(row.to_owned(), &mut basis)?;
-        basis.push(v);
+        let next = independent(row.to_owned(), &basis)?;
+        basis.push(next);
     }
     let rows = basis.len();
     for j in 0..p {
         if basis.len() == p {
             break;
         }
-        if let Some(v) = reduce(Array1::from_shape_fn(p, |k| f64::from(k == j)), &mut basis) {
-            basis.push(v);
-        }
+        let unit = Array1::from_shape_fn(p, |k| f64::from(k == j));
+        basis.extend(independent(unit, &basis));
     }
-    Some(Array2::from_shape_fn((p, p - rows), |(k, c)| {
-        basis[rows + c][k]
-    }))
-}
-
-/// Inverse of a small symmetric positive definite matrix by Gauss–Jordan elimination with
-/// partial pivoting; `None` when (nearly) singular.
-fn invert(m: &Array2<f64>) -> Option<Array2<f64>> {
-    let n = m.nrows();
-    let mut a = m.clone();
-    let mut inv = Array2::eye(n);
-    let scale = m.iter().fold(0.0f64, |s, v| s.max(v.abs()));
-    for col in 0..n {
-        let pivot = (col..n).max_by(|&i, &j| a[[i, col]].abs().total_cmp(&a[[j, col]].abs()))?;
-        if a[[pivot, col]].abs() <= 1e-12 * scale {
-            return None;
-        }
-        for k in 0..n {
-            a.swap([pivot, k], [col, k]);
-            inv.swap([pivot, k], [col, k]);
-        }
-        let d = a[[col, col]];
-        for k in 0..n {
-            a[[col, k]] /= d;
-            inv[[col, k]] /= d;
-        }
-        for row in 0..n {
-            if row != col {
-                let f = a[[row, col]];
-                for k in 0..n {
-                    a[[row, k]] -= f * a[[col, k]];
-                    inv[[row, k]] -= f * inv[[col, k]];
-                }
-            }
-        }
-    }
-    Some(inv)
+    Some((columns(&basis[..rows], p), columns(&basis[rows..], p)))
 }
 
 #[cfg(test)]
@@ -307,14 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn inversion_and_rejections() {
-        let inv = invert(&array![[4.0, 2.0], [2.0, 3.0]]).unwrap();
-        assert!(
-            (&inv.dot(&array![[4.0, 2.0], [2.0, 3.0]]) - &Array2::<f64>::eye(2))
-                .iter()
-                .all(|v| v.abs() < 1e-14)
-        );
-        assert!(invert(&array![[1.0, 2.0], [2.0, 4.0]]).is_none());
+    fn rejections() {
         let collinear = array![[1.0, 2.0], [1.0, 2.0], [1.0, 2.0], [1.0, 2.0]];
         assert!(Glm::new(collinear, tested(1, 2)).is_err());
         assert!(
@@ -356,7 +411,7 @@ mod tests {
     #[test]
     fn null_space_is_orthogonal_to_the_contrast() {
         let c = array![[0.0, 1.0, -1.0, 0.0], [1.0, 1.0, 0.0, 0.0]];
-        let n = null_space(&c).unwrap();
+        let (_, n) = row_and_null_space(&c).unwrap();
         assert_eq!(n.dim(), (4, 2));
         assert!(c.dot(&n).iter().all(|v| v.abs() < 1e-14));
         assert!(

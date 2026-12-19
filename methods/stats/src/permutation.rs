@@ -108,7 +108,14 @@ impl PermutationTest {
             ));
         }
         let rearrangements = Rearrangements::new(n, self.exchange, self.blocks.as_ref())?;
+        if rearrangements.leave_unchanged(self.glm.tested()) {
+            return Err(MethodError::invalid(
+                "exchange",
+                "no allowed permutation changes the tested effect; flip signs for a one-sample design, or exchange whole blocks for an effect between blocks",
+            ));
+        }
         let base = self.glm.nuisance_residuals(y);
+        let floor = self.glm.rounding(y);
         let t = self.glm.statistic(y);
         let observed: Vec<f64> = t.iter().map(|&v| self.tail.stat(v)).collect();
         let exhaustive = rearrangements
@@ -143,7 +150,7 @@ impl PermutationTest {
             .map(|r| {
                 let stats: Vec<f64> = self
                     .glm
-                    .statistic(rearranged(r).view())
+                    .statistic_above(rearranged(r).view(), &floor)
                     .iter()
                     .map(|&v| self.tail.stat(v))
                     .collect();
@@ -205,7 +212,7 @@ impl PermutationTest {
                 _ if rank > 1 => f_upper(tf, rank as f64, d),
                 Tail::Greater => t_upper(tf, d),
                 Tail::Less => t_upper(-tf, d),
-                Tail::Both => (2.0 * t_upper(tf.abs(), d)).min(1.0),
+                Tail::Both => 2.0 * t_upper(tf.abs(), d),
             }
         });
         Ok(TestResult {

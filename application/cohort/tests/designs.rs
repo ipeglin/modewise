@@ -595,6 +595,44 @@ fn a_design_matrix_takes_blocks_and_within_subject_permutation_is_paired_sign_fl
     );
 }
 
+#[test]
+fn blocks_keep_repeated_subjects_together() {
+    let two = table(&["face", "shape"]);
+    let rows = two.observations().len();
+    let refused = |label: &dyn Fn(usize) -> String, whole| {
+        let labels = (0..rows).map(|i| Some(label(i))).collect();
+        let table = two.clone().with_column("block", labels).unwrap();
+        let design = Design::Matrix {
+            design: Array2::from_shape_fn((rows, 2), |(i, c)| f64::from(c == 0 || i % 3 == 0)),
+            regressors: vec!["intercept".into(), "x".into()],
+            contrast: ndarray::array![[0.0, 1.0]],
+            exchange: Exchange::Permute,
+            blocks: Some("block".into()),
+            whole_blocks: whole,
+            variance_groups: None,
+        };
+        test(&table, &design, &settings()).err()
+    };
+    // Rows 2k and 2k + 1 belong to subject k.
+    let per_subject = |i: usize| (i / 2).to_string();
+    let across = |i: usize| (i % 2).to_string();
+    let site = |i: usize| (i / 10).to_string();
+    assert_eq!(refused(&per_subject, true), None);
+    assert_eq!(refused(&per_subject, false), None);
+    assert_eq!(refused(&site, true), None);
+    assert_eq!(refused(&across, false), None);
+    assert!(
+        refused(&across, true)
+            .unwrap()
+            .contains("more than one block")
+    );
+    assert!(
+        refused(&site, false)
+            .unwrap()
+            .contains("must be exchangeable")
+    );
+}
+
 fn tested_first(p: usize) -> Array2<f64> {
     Array2::from_shape_fn((1, p), |(_, k)| f64::from(k == 0))
 }
@@ -651,6 +689,12 @@ fn a_design_matrix_is_checked() {
             *variance_groups = Some("height".into());
         })
         .contains("height")
+    );
+    assert!(
+        with(&|d| if let Design::Matrix { whole_blocks, .. } = d {
+            *whole_blocks = true;
+        })
+        .contains("whole blocks need `blocks`")
     );
     let covariates = Settings {
         covariates: vec!["age".into()],

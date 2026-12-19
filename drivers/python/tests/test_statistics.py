@@ -149,6 +149,12 @@ def test_glm_takes_a_design_matrix_with_contrasts_blocks_and_variance_groups():
     assert whole.n_observations == 24
     flips = modewise.test_glm(table, np.ones((n, 1)), [1], exchange="signflip", n_permutations=5000)
     assert flips.exhaustive and flips.n_rearrangements == 2**n - 1
+    reverse = modewise.test_glm(table, cells, np.array([0.0, -1.0, 1.0])[::-1], n_permutations=99)
+    np.testing.assert_allclose(reverse.t, t.t)
+    with pytest.raises(ValueError, match="one-sample"):
+        modewise.test_glm(table, np.ones((n, 1)), [1])
+    with pytest.raises(ValueError, match="whole blocks"):
+        modewise.test_glm(runs, np.ones((2 * n, 1)), [1], exchange="signflip", blocks="subject")
     with pytest.raises(ValueError, match="exchange"):
         modewise.test_glm(table, cells, [1, -1, 0], exchange="rotate")
     with pytest.raises(ValueError, match="1-D or 2-D"):

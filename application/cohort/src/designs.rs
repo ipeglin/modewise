@@ -319,18 +319,23 @@ fn prepare(table: &FeatureTable, design: &Design, settings: &Settings) -> Result
             if design.iter().any(|v| !v.is_finite()) {
                 return Err("the design has missing or infinite values".into());
             }
-            if blocks.is_none() {
-                check_one_per_subject(table, 0..rows.len())?;
-            }
-            let blocks = blocks
-                .as_deref()
-                .map(|column| {
-                    Ok::<_, String>(Blocks {
-                        block: labels(table, column)?,
+            let blocks = match blocks {
+                Some(column) => {
+                    let block = labels(table, column)?;
+                    check_subjects_in_blocks(table, &block, *whole_blocks)?;
+                    Some(Blocks {
+                        block,
                         whole: *whole_blocks,
                     })
-                })
-                .transpose()?;
+                }
+                None if *whole_blocks => {
+                    return Err("whole blocks need `blocks`, the column that labels them".into());
+                }
+                None => {
+                    check_one_per_subject(table, 0..rows.len())?;
+                    None
+                }
+            };
             let variance_groups = variance_groups
                 .as_deref()
                 .map(|column| labels(table, column))
@@ -399,6 +404,37 @@ fn check_one_per_subject(
         {
             return Err(format!(
                 "subject {s:?} appears more than once; rows must be exchangeable, so keep one row per subject (average runs, or filter first), or use test_glm with blocks"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whole blocks are exchanged as independent units, so a subject may not be in two. Within a
+/// block every row is exchanged, so a subject may not have several rows beside other subjects'.
+fn check_subjects_in_blocks(
+    table: &FeatureTable,
+    block: &[usize],
+    whole: bool,
+) -> Result<(), String> {
+    let subjects: Vec<Option<&str>> = table
+        .observations()
+        .iter()
+        .map(|o| o.subject.as_deref())
+        .collect();
+    for (i, subject) in subjects.iter().enumerate() {
+        let Some(name) = subject else { continue };
+        let repeated = || (0..i).filter(|&j| subjects[j] == *subject);
+        if whole && repeated().any(|j| block[j] != block[i]) {
+            return Err(format!(
+                "subject {name:?} is in more than one block; whole blocks must be independent"
+            ));
+        }
+        let shared =
+            || (0..subjects.len()).any(|j| block[j] == block[i] && subjects[j] != *subject);
+        if !whole && repeated().any(|j| block[j] == block[i]) && shared() {
+            return Err(format!(
+                "subject {name:?} has several rows in a block with other subjects; rows within a block must be exchangeable"
             ));
         }
     }
