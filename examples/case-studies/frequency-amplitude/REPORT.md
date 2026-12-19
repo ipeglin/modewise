@@ -1,6 +1,6 @@
 # Frequency-specific amplitude: report
 
-<!-- stamp: modewise 0.2.0, commit 80177ec, 2026-10-11, 241 subjects -->
+<!-- stamp: modewise 0.3.0, commit 56c1062, 2026-12-19, 241 subjects -->
 
 241 subjects of TCP (ds005237), first restAP run. Method: `pipeline.toml` and `analysis.py`.
 

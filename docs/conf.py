@@ -36,17 +36,17 @@ html_theme = "pydata_sphinx_theme"
 html_title = "modewise"
 html_static_path = ["assets"]
 html_extra_path = ["_extra"]
-html_logo = "assets/modewise-monochrome-light-transparent.svg"
+html_logo = "assets/modewise-symbol-light.png"
 html_theme_options = {
     "logo": {
-        "image_light": "assets/modewise-monochrome-light-transparent.svg",
-        "image_dark": "assets/modewise-monochrome-dark-transparent.svg",
+        "image_light": "assets/modewise-symbol-light.png",
+        "image_dark": "assets/modewise-symbol-dark.png",
         "alt_text": "modewise",
     },
     "navigation_with_keys": False,
     "show_toc_level": 2,
 }
-html_favicon = "assets/modewise-symbol-monochrome-light-transparent.svg"
+html_favicon = "assets/modewise-favicon.png"
 
 # The gallery runs every example on each build, so code and figures always match modewise.
 sphinx_gallery_conf = {

@@ -1,6 +1,6 @@
 # Faces against shapes: report
 
-<!-- stamp: modewise 0.2.0, commit 31facd1, 2026-10-14, 219 subjects -->
+<!-- stamp: modewise 0.3.0, commit 56c1062, 2026-12-19, 219 subjects -->
 
 219 subjects of TCP (ds005237), hammerAP run. Method: `pipeline.toml` and `analysis.py`.
 

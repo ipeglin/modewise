@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/modewise-monochrome-dark-transparent.svg">
-    <img alt="modewise" src="docs/assets/modewise-monochrome-light-transparent.svg" width="440">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/modewise-banner-dark.png">
+    <img alt="modewise" src="docs/assets/modewise-banner-light.png" width="440">
   </picture>
 </h1>
 

@@ -784,7 +784,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_brain"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "proptest",
  "thiserror",
@@ -792,7 +792,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_cohort"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_connectivity",
  "modewise_decomposition",
@@ -822,7 +822,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_connectivity"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_method",
  "ndarray",
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_cwt"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_method",
  "modewise_signals",
@@ -842,7 +842,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_dataset"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "hdf5-pure",
  "modewise_brain",
@@ -864,7 +864,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_decomposition"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_method",
  "modewise_signals",
@@ -873,7 +873,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_docs"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_dataset",
  "modewise_decomposition",
@@ -890,7 +890,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_emd"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_decomposition",
  "modewise_fourier",
@@ -907,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_epochs"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_decomposition",
  "modewise_signals",
@@ -919,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_fc"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_connectivity",
  "modewise_decomposition",
@@ -935,7 +935,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_fourier"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ndarray",
  "rustfft",
@@ -943,7 +943,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_glm"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_epochs",
  "modewise_method",
@@ -955,7 +955,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_hdf5"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "hdf5-pure",
  "modewise_decomposition",
@@ -968,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_hilbert"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_decomposition",
  "modewise_method",
@@ -982,14 +982,14 @@ dependencies = [
 
 [[package]]
 name = "modewise_method"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "modewise_mvmd"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_decomposition",
  "modewise_fourier",
@@ -1007,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_nifti"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ndarray",
  "nifti",
@@ -1017,7 +1017,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_operations"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_brain",
  "modewise_connectivity",
@@ -1046,7 +1046,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_parcellate"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_method",
  "modewise_nifti",
@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_pipeline"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_brain",
  "modewise_connectivity",
@@ -1078,7 +1078,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_python"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_brain",
  "modewise_cli",
@@ -1115,7 +1115,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_regress"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_method",
  "ndarray",
@@ -1125,7 +1125,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_results"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "hdf5-pure",
  "modewise_brain",
@@ -1146,7 +1146,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_signals"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ndarray",
  "proptest",
@@ -1155,7 +1155,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_spectral"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_method",
  "modewise_signals",
@@ -1164,7 +1164,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_stats"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_method",
  "ndarray",
@@ -1176,7 +1176,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_stft"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_method",
  "modewise_signals",
@@ -1188,7 +1188,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_store_memory"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_pipeline",
  "modewise_signals",
@@ -1198,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_store_zarr"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_brain",
  "modewise_connectivity",
@@ -1216,7 +1216,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_study"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ndarray",
  "thiserror",
@@ -1224,7 +1224,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_vlmd"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_decomposition",
  "modewise_fourier",
@@ -1240,7 +1240,7 @@ dependencies = [
 
 [[package]]
 name = "modewise_wavelet"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "modewise_decomposition",
  "modewise_fourier",
