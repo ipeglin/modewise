@@ -1,6 +1,6 @@
 # Patients versus the general population: report
 
-<!-- stamp: modewise 0.2.0, commit 370fa74, 2026-10-14, 241 subjects -->
+<!-- stamp: modewise 0.3.0, commit 56c1062, 2026-12-19, 241 subjects -->
 
 241 subjects of TCP (ds005237), first restAP run: 149 patients and 92 from the general population. Network-based statistic on Fisher-z edges, covariates age, sex, Site, mean_fd, 5000 permutations. Median mean framewise displacement: 0.052 mm in patients, 0.043 mm in the general population. Method: `pipeline.toml` and `analysis.py`.
 
