@@ -410,8 +410,8 @@ fn check_one_per_subject(
     Ok(())
 }
 
-/// Whole blocks are exchanged as independent units, so a subject may not be in two. Within a
-/// block every row is exchanged, so a subject may not have several rows beside other subjects'.
+/// Several rows of one subject depend on each other, so they must stay together: in one block
+/// when whole blocks are exchanged, and in blocks of that subject alone when rows are.
 fn check_subjects_in_blocks(
     table: &FeatureTable,
     block: &[usize],
@@ -424,17 +424,19 @@ fn check_subjects_in_blocks(
         .collect();
     for (i, subject) in subjects.iter().enumerate() {
         let Some(name) = subject else { continue };
-        let repeated = || (0..i).filter(|&j| subjects[j] == *subject);
-        if whole && repeated().any(|j| block[j] != block[i]) {
+        let others = || (0..subjects.len()).filter(|&j| j != i);
+        let mut repeats = others().filter(|&j| subjects[j] == *subject);
+        if whole {
+            if repeats.any(|j| block[j] != block[i]) {
+                return Err(format!(
+                    "subject {name:?} is in more than one block; whole blocks must be independent"
+                ));
+            }
+        } else if repeats.next().is_some()
+            && others().any(|j| block[j] == block[i] && subjects[j] != *subject)
+        {
             return Err(format!(
-                "subject {name:?} is in more than one block; whole blocks must be independent"
-            ));
-        }
-        let shared =
-            || (0..subjects.len()).any(|j| block[j] == block[i] && subjects[j] != *subject);
-        if !whole && repeated().any(|j| block[j] == block[i]) && shared() {
-            return Err(format!(
-                "subject {name:?} has several rows in a block with other subjects; rows within a block must be exchangeable"
+                "subject {name:?} has several rows and shares a block with other subjects; use blocks of one subject, or exchange whole subjects (blocks=\"subject\", whole_blocks=True)"
             ));
         }
     }

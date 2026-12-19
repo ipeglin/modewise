@@ -620,17 +620,14 @@ fn blocks_keep_repeated_subjects_together() {
     assert_eq!(refused(&per_subject, true), None);
     assert_eq!(refused(&per_subject, false), None);
     assert_eq!(refused(&site, true), None);
-    assert_eq!(refused(&across, false), None);
     assert!(
         refused(&across, true)
             .unwrap()
             .contains("more than one block")
     );
-    assert!(
-        refused(&site, false)
-            .unwrap()
-            .contains("must be exchangeable")
-    );
+    for shared in [&site as &dyn Fn(usize) -> String, &across] {
+        assert!(refused(shared, false).unwrap().contains("shares a block"));
+    }
 }
 
 fn tested_first(p: usize) -> Array2<f64> {

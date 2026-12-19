@@ -49,32 +49,34 @@ impl Glm {
                 ),
             ));
         }
+        if contrast.iter().any(|c| !c.is_finite()) {
+            return Err(MethodError::invalid("contrast", "weights must be finite"));
+        }
         if n <= p {
             return Err(MethodError::invalid(
                 "design",
                 format!("{n} observations cannot fit {p} regressors with error left over"),
             ));
         }
-        let mut basis = Vec::with_capacity(p);
-        for column in design.columns() {
-            let next = independent(column.to_owned(), &basis)
-                .ok_or_else(|| MethodError::invalid("design", "regressors are collinear"))?;
-            basis.push(next);
-        }
-        let q = columns(&basis, n);
-        // M = QR, so Cb = (CR⁻¹)(Rb): the same contrast on the coefficients of Q.
+        let length = design.map_axis(Axis(0), |c| c.dot(&c).sqrt());
+        let (design, contrast) = (design / &length, contrast / &length);
+        let collinear = || MethodError::invalid("design", "regressors are collinear");
+        let q = orthonormal(design.view()).ok_or_else(collinear)?;
         let r = q.t().dot(&design);
-        let mut contrast = contrast;
-        for mut row in contrast.rows_mut() {
-            for j in 0..p {
-                let known: f64 = (0..j).map(|i| row[i] * r[[i, j]]).sum();
-                row[j] = (row[j] - known) / r[[j, j]];
-            }
+        let rows = orthonormal(contrast.t()).ok_or_else(|| {
+            MethodError::invalid(
+                "contrast",
+                "rows are linearly dependent, or too close to it for these regressors",
+            )
+        })?;
+        // M = QR, so on the coefficients of Q the null space of C becomes R times it.
+        let null = orthonormal(r.dot(&complement(&rows)).view()).ok_or_else(collinear)?;
+        let mut tested = complement(&null);
+        if tested.ncols() == 1 && contrast.row(0).dot(&solve_upper(&r, tested.column(0))) < 0.0 {
+            tested.mapv_inplace(|v| -v);
         }
-        let (rows, null) = row_and_null_space(&contrast)
-            .ok_or_else(|| MethodError::invalid("contrast", "rows must be linearly independent"))?;
         Ok(Self {
-            design: q.dot(&concatenate![Axis(1), null, rows]),
+            design: q.dot(&concatenate![Axis(1), null, tested]),
             n_nuisance: null.ncols(),
             variance: None,
         })
@@ -167,7 +169,7 @@ impl Glm {
                 Some(vg) => {
                     let weights = vg.weights(fit.rss.column(f));
                     let lambda = 1.0 + 2.0 * (s - 1.0) / (s * (s + 2.0)) * vg.spread(&weights);
-                    vg.weighted_effect(&weights, effect) / lambda
+                    vg.weighted_effect(&weights, effect, floor[f]) / lambda
                 }
             };
             if self.rank() == 1 {
@@ -259,54 +261,79 @@ impl VarianceGroups {
 
     /// eᵀ(C(MᵀWM)⁻¹Cᵀ)⁻¹e, computed as the weighted sum of squares of the tested effect that the
     /// nuisance regressors cannot explain. Nothing is inverted, so weights may differ by any
-    /// factor, as when one group does not vary.
-    fn weighted_effect(&self, weights: &[f64], effect: ArrayView1<f64>) -> f64 {
+    /// factor, as when groups do not vary.
+    fn weighted_effect(&self, weights: &[f64], effect: ArrayView1<f64>, floor: f64) -> f64 {
         let nuisance = self.rows[0].ncols() - effect.len();
-        let mut rows: Vec<Vec<f64>> = Vec::new();
+        let mut rows = Vec::new();
         for (part, w) in self.rows.iter().zip(weights) {
             let scale = w.sqrt();
             for row in part.rows() {
                 let (z, u) = row.split_at(Axis(0), nuisance);
-                let mut scaled: Vec<f64> = z.iter().map(|v| v * scale).collect();
-                scaled.push(u.dot(&effect) * scale);
-                rows.push(scaled);
+                rows.push(Row {
+                    nuisance: z.iter().map(|v| v * scale).collect(),
+                    effect: u.dot(&effect) * scale,
+                    nuisance_noise: ABSENT * scale,
+                    effect_noise: floor.sqrt() * scale,
+                });
             }
         }
         unexplained(rows)
     }
 }
 
-/// Sum of squares left of the last column after least squares on the others, by Householder
-/// reflections with sorted rows and column pivoting, which stay accurate for rows of very
-/// different size (Cox & Higham 1998).
-fn unexplained(mut a: Vec<Vec<f64>>) -> f64 {
-    let size = |row: &Vec<f64>| row.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-    a.sort_by(|x, y| size(y).total_cmp(&size(x)));
-    let last = a[0].len() - 1;
-    let steps = last.min(a.len());
+/// Entries of orthonormal columns below this are rounding.
+const ABSENT: f64 = 1e-13;
+
+/// One weighted row of a least-squares problem. What cancels down to the noise is exactly 0;
+/// otherwise the weight of a group that does not vary would magnify it.
+struct Row {
+    nuisance: Vec<f64>,
+    effect: f64,
+    nuisance_noise: f64,
+    effect_noise: f64,
+}
+
+/// Sum of squares left of the effects after least squares on the nuisance columns, by
+/// Householder reflections with sorted rows and column pivoting, which stay accurate for rows of
+/// very different size (Cox & Higham 1998).
+fn unexplained(mut rows: Vec<Row>) -> f64 {
+    let size = |r: &Row| {
+        r.nuisance
+            .iter()
+            .fold(r.effect.abs(), |m, v| m.max(v.abs()))
+    };
+    rows.sort_by(|a, b| size(b).total_cmp(&size(a)));
+    let columns = rows[0].nuisance.len();
+    let steps = columns.min(rows.len());
     for k in 0..steps {
-        let norm2 = |a: &[Vec<f64>], j: usize| a[k..].iter().map(|r| r[j] * r[j]).sum::<f64>();
-        let pivot = (k..last)
-            .max_by(|&i, &j| norm2(&a, i).total_cmp(&norm2(&a, j)))
+        let left = &mut rows[k..];
+        let norm2 = |j: usize| left.iter().map(|r| r.nuisance[j].powi(2)).sum::<f64>();
+        let pivot = (k..columns)
+            .max_by(|&i, &j| norm2(i).total_cmp(&norm2(j)))
             .unwrap_or(k);
-        for row in &mut a {
-            row.swap(k, pivot);
-        }
-        let norm = norm2(&a, k).sqrt();
+        let norm = norm2(pivot).sqrt();
         if norm == 0.0 {
-            return a[k..].iter().map(|r| r[last] * r[last]).sum();
+            return left.iter().map(|r| r.effect.powi(2)).sum();
         }
-        let mut v: Vec<f64> = a[k..].iter().map(|r| r[k]).collect();
+        for row in left.iter_mut() {
+            row.nuisance.swap(k, pivot);
+        }
+        let mut v: Vec<f64> = left.iter().map(|r| r.nuisance[k]).collect();
         v[0] += norm.copysign(v[0]);
-        let vv: f64 = v.iter().map(|x| x * x).sum();
-        for j in k + 1..=last {
-            let along: f64 = v.iter().zip(&a[k..]).map(|(x, r)| x * r[j]).sum();
-            for (x, row) in v.iter().zip(&mut a[k..]) {
-                row[j] -= 2.0 * along / vv * x;
+        let half: f64 = v.iter().map(|x| x * x).sum::<f64>() / 2.0;
+        let clean = |value: f64, noise: f64| if value.abs() <= noise { 0.0 } else { value };
+        for j in k + 1..columns {
+            let along: f64 = v.iter().zip(&*left).map(|(x, r)| x * r.nuisance[j]).sum();
+            for (x, row) in v.iter().zip(left.iter_mut()) {
+                row.nuisance[j] = clean(row.nuisance[j] - along / half * x, row.nuisance_noise);
             }
         }
+        let along: f64 = v.iter().zip(&*left).map(|(x, r)| x * r.effect).sum();
+        for (x, row) in v.iter().zip(left.iter_mut()) {
+            row.effect = clean(row.effect - along / half * x, row.effect_noise);
+        }
     }
-    a[steps..].iter().map(|r| r[last] * r[last]).sum()
+    rows[steps..].iter().map(|r| r.effect.powi(2)).sum()
 }
 
 /// As few rows as the rank of `part`, with the same cross products.
@@ -317,7 +344,7 @@ fn compressed(part: &Array2<f64>) -> Array2<f64> {
     }
     let rows = columns(&basis, part.nrows()).t().dot(part);
     // Exact zeros where a direction is absent, so that no weight can magnify rounding.
-    rows.mapv(|v| if v.abs() < 1e-13 { 0.0 } else { v })
+    rows.mapv(|v| if v.abs() < ABSENT { 0.0 } else { v })
 }
 
 /// The unit vector along the part of `v` orthogonal to an orthonormal `basis` (Gram–Schmidt,
@@ -338,16 +365,20 @@ fn columns(vectors: &[Array1<f64>], len: usize) -> Array2<f64> {
     Array2::from_shape_fn((len, vectors.len()), |(i, c)| vectors[c][i])
 }
 
-/// Orthonormal bases (as columns) of the rows of C and of the vectors b with Cb = 0; `None` when
-/// the rows are linearly dependent.
-fn row_and_null_space(contrast: &Array2<f64>) -> Option<(Array2<f64>, Array2<f64>)> {
-    let p = contrast.ncols();
-    let mut basis: Vec<Array1<f64>> = Vec::new();
-    for row in contrast.rows() {
-        let next = independent(row.to_owned(), &basis)?;
+/// Orthonormal basis of the columns of `m`; `None` if they are linearly dependent.
+fn orthonormal(m: ArrayView2<f64>) -> Option<Array2<f64>> {
+    let mut basis = Vec::with_capacity(m.ncols());
+    for column in m.columns() {
+        let next = independent(column.to_owned(), &basis)?;
         basis.push(next);
     }
-    let rows = basis.len();
+    Some(columns(&basis, m.nrows()))
+}
+
+/// Orthonormal basis of everything orthogonal to the orthonormal columns of `m`.
+fn complement(m: &Array2<f64>) -> Array2<f64> {
+    let p = m.nrows();
+    let mut basis: Vec<Array1<f64>> = m.columns().into_iter().map(|c| c.to_owned()).collect();
     for j in 0..p {
         if basis.len() == p {
             break;
@@ -355,7 +386,17 @@ fn row_and_null_space(contrast: &Array2<f64>) -> Option<(Array2<f64>, Array2<f64
         let unit = Array1::from_shape_fn(p, |k| f64::from(k == j));
         basis.extend(independent(unit, &basis));
     }
-    Some((columns(&basis[..rows], p), columns(&basis[rows..], p)))
+    columns(&basis[m.ncols()..], p)
+}
+
+/// Solves Rx = b for an upper triangular R.
+fn solve_upper(r: &Array2<f64>, b: ArrayView1<f64>) -> Array1<f64> {
+    let mut x = b.to_owned();
+    for i in (0..x.len()).rev() {
+        let known: f64 = (i + 1..x.len()).map(|j| r[[i, j]] * x[j]).sum();
+        x[i] = (x[i] - known) / r[[i, i]];
+    }
+    x
 }
 
 #[cfg(test)]
@@ -411,7 +452,7 @@ mod tests {
     #[test]
     fn null_space_is_orthogonal_to_the_contrast() {
         let c = array![[0.0, 1.0, -1.0, 0.0], [1.0, 1.0, 0.0, 0.0]];
-        let (_, n) = row_and_null_space(&c).unwrap();
+        let n = complement(&orthonormal(c.t()).unwrap());
         assert_eq!(n.dim(), (4, 2));
         assert!(c.dot(&n).iter().all(|v| v.abs() < 1e-14));
         assert!(

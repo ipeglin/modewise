@@ -142,6 +142,151 @@ fn g_with_a_group_without_variance_is_the_limit_of_welch_anova() {
     );
 }
 
+/// The limit of Welch's ANOVA F of cell means as constant groups lose their variance, or `None`
+/// if constant groups differ.
+fn welch_anova_limit(groups: &[Vec<f64>]) -> Option<f64> {
+    let k = groups.len() as f64;
+    let stats: Vec<(f64, f64, f64)> = groups
+        .iter()
+        .map(|g| {
+            let (m, v) = mean_and_variance(g);
+            (g.len() as f64, m, v)
+        })
+        .collect();
+    let constant: Vec<_> = stats.iter().filter(|(_, _, v)| *v == 0.0).collect();
+    if constant.iter().any(|(_, m, _)| *m != constant[0].1) {
+        return None;
+    }
+    // All the weight lies on constant groups, shared by their residual degrees of freedom
+    // (each variance is the same floor over them) times size over degrees of freedom: n − 1.
+    let weights: Vec<f64> = stats
+        .iter()
+        .map(|(n, _, v)| match (constant.is_empty(), *v == 0.0) {
+            (true, _) => n / v,
+            (false, true) => n * (n - 1.0),
+            (false, false) => 0.0,
+        })
+        .collect();
+    let total: f64 = weights.iter().sum();
+    let centre = weights
+        .iter()
+        .zip(&stats)
+        .map(|(w, s)| w * s.1)
+        .sum::<f64>()
+        / total;
+    let between: f64 = stats
+        .iter()
+        .filter(|(_, _, v)| *v > 0.0)
+        .map(|(n, m, v)| n / v * (m - centre).powi(2))
+        .sum();
+    let spread: f64 = weights
+        .iter()
+        .zip(&stats)
+        .map(|(w, (n, _, _))| (1.0 - w / total).powi(2) / (n - 1.0))
+        .sum();
+    let s = k - 1.0;
+    Some(between / s / (1.0 + 2.0 * (s - 1.0) / (s * (s + 2.0)) * spread))
+}
+
+/// Every order of the rows, by Heap's algorithm.
+fn each_order(y: &mut [f64], k: usize, visit: &mut impl FnMut(&[f64])) {
+    if k <= 1 {
+        return visit(y);
+    }
+    for i in 0..k {
+        each_order(y, k - 1, visit);
+        y.swap(if k.is_multiple_of(2) { i } else { 0 }, k - 1);
+    }
+}
+
+#[test]
+fn g_of_zero_inflated_features_matches_an_enumeration() {
+    for (y, sizes) in [
+        (vec![1.0, 2.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0], vec![3, 3, 2]),
+        (vec![1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], vec![3, 3, 2]),
+        (vec![5.0, 6.0, 8.0, 5.0, 5.0, 5.0, 5.0, 5.0], vec![4, 2, 2]),
+        (
+            vec![1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            vec![2, 2, 2, 2],
+        ),
+    ] {
+        let split = |y: &[f64]| {
+            let mut rest = y;
+            sizes
+                .iter()
+                .map(|&n| {
+                    let (group, after) = rest.split_at(n);
+                    rest = after;
+                    group.to_vec()
+                })
+                .collect::<Vec<_>>()
+        };
+        let observed = welch_anova_limit(&split(&y)).unwrap();
+        let (mut reached, mut total) = (0u32, 0u32);
+        each_order(&mut y.clone(), y.len(), &mut |order| {
+            total += 1;
+            let g = welch_anova_limit(&split(order));
+            reached += u32::from(g.is_none_or(|g| g >= observed * (1.0 - 1e-9)));
+        });
+        let label: Vec<usize> = (0..sizes.len()).flat_map(|g| vec![g; sizes[g]]).collect();
+        let k = sizes.len();
+        let design = Array2::from_shape_fn((8, k), |(i, c)| f64::from(label[i] == c));
+        let contrast = Array2::from_shape_fn((k - 1, k), |(r, c)| {
+            f64::from(c == r) - f64::from(c == r + 1)
+        });
+        let glm = Glm::new(design, contrast)
+            .unwrap()
+            .with_variance_groups(label)
+            .unwrap();
+        for scale in [1.0, 1e-12, 1e9] {
+            let r = run(
+                glm.clone(),
+                Exchange::Permute,
+                None,
+                &column(&y).mapv(|v| v * scale),
+            );
+            assert!(
+                (r.t[0] - observed).abs() < 1e-12 * observed,
+                "{y:?} {sizes:?}: {} vs {observed}",
+                r.t[0]
+            );
+            let p = f64::from(reached) / f64::from(total);
+            assert!(
+                r.exhaustive && (r.p_permutation[0] - p).abs() < 1e-12,
+                "{y:?} {sizes:?} {scale}: {} vs {p}",
+                r.p_permutation[0]
+            );
+        }
+    }
+}
+
+#[test]
+fn contrasts_of_several_rows_take_regressors_with_offsets() {
+    let n = 30;
+    let wave = |i: usize| ((i * 7) as f64).sin();
+    let y = Array2::from_shape_fn((n, 1), |(i, _)| ((i * i) as f64).cos() + wave(i));
+    let f = |offset: f64, contrast: Array2<f64>| {
+        let design = Array2::from_shape_fn((n, 3), |(i, c)| match c {
+            0 => 1.0,
+            1 => offset + wave(i),
+            _ => ((i * 3) as f64).cos(),
+        });
+        Glm::new(design, contrast).unwrap().statistic(y.view())[0]
+    };
+    // Intercept and slope both zero, whatever the offset and however the rows combine them.
+    let want = f(0.0, array![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+    for offset in [0.0, 1e3, 1e6] {
+        let got = f(offset, array![[1.0, 1.0, 0.0], [1.0, -1.0, 0.0]]);
+        assert!(
+            (got - want).abs() < 1e-8 * want,
+            "{offset}: {got} vs {want}"
+        );
+    }
+    let nan = array![[f64::NAN, 1.0]];
+    let refused = Glm::new(Array2::ones((4, 2)), nan).unwrap_err();
+    assert!(refused.to_string().contains("finite"));
+}
+
 #[test]
 fn constant_features_have_no_statistic() {
     for value in [0.0, 0.1, 0.3, 1234.567, -1e6] {

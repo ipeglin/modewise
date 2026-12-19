@@ -65,8 +65,9 @@ several runs of one subject. Rows are then exchanged only within their block, or
 With `exchange="signflip"`, blocks need `whole_blocks=True`: each block's signs flip together, and
 sizes may differ.
 
-With whole blocks, all rows of a subject must be in one block. Within blocks, a subject can have
-several rows only in a block of its own.
+With whole blocks, all rows of a subject must be in one block. Within blocks, a subject with
+several rows needs blocks of its own: shuffling each run across subjects, for example, would break
+the dependence between a subject's runs.
 
 Without `blocks`, `test_glm` needs one row per subject, like the other designs. Parametric
 p-values still treat rows as independent, so with blocks only the permutation p-values account

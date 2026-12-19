@@ -96,7 +96,8 @@ impl StatsReport {
     fn exhaustive(&self) -> bool {
         self.inner.exhaustive
     }
-    /// Design columns: intercept, the tested regressors, then the (centred) covariates.
+    /// Design columns: intercept, the tested regressors, then the (centred) covariates; for
+    /// `test_glm`, the columns of its matrix.
     #[getter]
     fn regressors(&self) -> Vec<String> {
         self.inner.regressors.clone()
