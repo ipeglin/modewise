@@ -3,6 +3,44 @@
 All notable changes to modewise. Versions follow [semantic versioning](https://semver.org); while
 the major version is 0, minor versions may change the API.
 
+## 0.3.0
+
+Confound regression, a task GLM and general group statistics.
+
+### Pipelines
+
+- `regress` step: removes the mean, a linear trend, slow drifts (cosines below `high_pass_hz`) and
+  confounds from every channel in one fit.
+- `glm` step: task GLM with the canonical haemodynamic response and AR(1) noise, with betas and t per
+  condition. `feature_table(..., "coefficients")` takes the betas to the group level.
+- `timeseries_tsv` input: confounds and other time series from TSV files, with columns chosen by name
+  or pattern.
+- Steps can have optional inputs.
+- Pipeline inputs stay in memory instead of being copied to the results folder, which makes result
+  folders smaller.
+
+### Statistics
+
+- `test_glm`: any contrast of your own design matrix, with t for one row and F for several.
+- `test_groups` takes more than two groups (F), and `welch=True` now works with covariates and with
+  more than two groups.
+- Exchangeability blocks: permute within blocks or exchange whole blocks, such as subjects with
+  several runs.
+- Variance groups: the v and G statistics of Winkler et al. (2014).
+- Small permutation designs are enumerated completely, so their p-values are exact. They can differ
+  slightly from 0.2.0.
+- Reports name their statistic (`report.statistic`, `report.rank`), and `to_pandas` names the column
+  after it: `t`, `F`, `v` or `G`. With `welch=True` this column was `t` and is now `v` or `G`.
+- Fixed: constant features could get a small p-value; they now give NaN. Large offsets in the data
+  could make permutation p-values too small.
+
+### Documentation
+
+- Method pages explain how each method works and list their references.
+- New pages for confound regression and the task GLM.
+- New case study: resting-state connectivity of patients and the general population, with head motion
+  as a covariate. The faces case study also uses the task GLM.
+
 ## 0.2.0
 
 The first public release.

@@ -6,8 +6,8 @@ authors:
   - given-names: Ian Philip
     family-names: Eglin
     affiliation: "Department of Electronic Systems, Norwegian University of Science and Technology (NTNU)"
-version: 0.2.0
-date-released: 2026-10-11
+version: 0.3.0
+date-released: 2026-12-19
 doi: 10.5281/zenodo.23305191
 identifiers:
   - type: doi
