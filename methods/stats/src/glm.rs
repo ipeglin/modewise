@@ -438,6 +438,14 @@ mod tests {
     }
 
     #[test]
+    fn triangular_systems_are_solved() {
+        let r = array![[2.0, 1.0, -1.0], [0.0, 4.0, 3.0], [0.0, 0.0, 5.0]];
+        let x = array![3.0, -2.0, 7.0];
+        let solved = solve_upper(&r, r.dot(&x).view());
+        assert!((&solved - &x).iter().all(|d| d.abs() < 1e-14), "{solved}");
+    }
+
+    #[test]
     fn one_sample_t_by_hand() {
         let y = array![[1.0], [2.0], [3.0], [6.0]];
         let glm = Glm::new(Array2::ones((4, 1)), array![[1.0]]).unwrap();

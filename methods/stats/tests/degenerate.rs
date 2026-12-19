@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use modewise_stats::{Blocks, Exchange, Glm, PermutationTest, Tail, TestResult};
-use ndarray::{Array2, array};
+use ndarray::{Array2, Axis, array, concatenate, s};
 
 fn column(y: &[f64]) -> Array2<f64> {
     Array2::from_shape_vec((y.len(), 1), y.to_vec()).unwrap()
@@ -307,6 +307,51 @@ fn constant_features_have_no_statistic() {
             );
         }
     }
+}
+
+#[test]
+fn constant_features_of_long_designs_have_no_statistic() {
+    let n = 20_000;
+    let design = Array2::from_shape_fn((n, 4), |(i, c)| match c {
+        0 => 1.0,
+        c => ((i * (2 * c + 1)) as f64 * 0.37).sin(),
+    });
+    let glm = Glm::new(design, array![[0.0, 1.0, 0.0, 0.0]]).unwrap();
+    let y = Array2::from_shape_fn((n, 3), |(_, f)| [0.1, 1234.567, -0.7][f]);
+    let t = glm.statistic(y.view());
+    assert!(t.iter().all(|t| t.is_nan()), "{t}");
+}
+
+#[test]
+fn splitting_a_group_without_residuals_does_not_change_v() {
+    // Rows 0-5 share one design row and are fitted exactly; as one or two variance groups they
+    // fix the same mean.
+    let (n, fixed) = (16, 6);
+    let wave = |i: usize, k: f64| if i < fixed { 0.3 } else { (i as f64 * k).sin() };
+    let design = Array2::from_shape_fn((n, 4), |(i, c)| match c {
+        0 => 1.0,
+        c => wave(i, [0.0, 1.3, 0.7, 2.9][c]),
+    });
+    // Noise in the other rows that the design cannot explain.
+    let rest = design.slice(s![fixed.., ..]);
+    let noise = Array2::from_shape_fn((n - fixed, 1), |(i, _)| (i as f64 * 1.9).cos());
+    let with_noise = concatenate![Axis(1), rest, noise.mapv(|v| v * v)];
+    let left = Glm::new(with_noise, array![[0.0, 0.0, 0.0, 0.0, 1.0]])
+        .unwrap()
+        .nuisance_residuals(noise.view());
+    let mut y = design.dot(&array![[2.0], [-1.0], [0.5], [0.4]]);
+    y.slice_mut(s![fixed.., ..]).scaled_add(1.0, &left);
+
+    let v = |group: &dyn Fn(usize) -> usize| {
+        Glm::new(design.clone(), array![[0.0, 0.0, 0.0, 1.0]])
+            .unwrap()
+            .with_variance_groups((0..n).map(group).collect())
+            .unwrap()
+            .statistic(y.view())[0]
+    };
+    let one = v(&|i| usize::from(i >= fixed));
+    let two = v(&|i| if i < fixed { i % 2 } else { 2 });
+    assert!((one - two).abs() < 1e-9 * one.abs(), "{one} vs {two}");
 }
 
 #[test]
